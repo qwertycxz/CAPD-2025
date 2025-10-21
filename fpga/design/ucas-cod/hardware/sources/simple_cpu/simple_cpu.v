@@ -133,5 +133,5 @@ module simple_cpu(input clk, input rst, output[31:0] PC, input[31:0] Instruction
 	);
 	assign Write_strb =
 		Instruction[14:12] == 3'b000 ? 4'b0001 << result[1:0] :
-		Instruction[14:12] == 3'b001 ? 4'b0011 << result[1] << 1 : 4'b1111;
+		Instruction[14:12] == 3'b001 ? 4'b0011 << (result[1] << 1) : 4'b1111;
 endmodule
