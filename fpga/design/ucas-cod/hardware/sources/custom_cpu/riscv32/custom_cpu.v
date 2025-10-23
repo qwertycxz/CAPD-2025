@@ -543,5 +543,11 @@ module custom_cpu(
 	assign Write_data = ram_data;
 	assign Write_strb = ram_strobe;
 
-	assign inst_retire = {RF_wen, rd_address, rd_data, pc_current};
+	reg[31:0] pc_retire;
+	always @(posedge clk) begin
+		if (current == IF) begin
+			pc_retire <= pc_current;
+		end
+	end
+	assign inst_retire = {RF_wen, rd_address, rd_data, pc_retire};
 endmodule
