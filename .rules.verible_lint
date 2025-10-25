@@ -1,8 +1,10 @@
+-always-comb
 -constraint-name-style
 +disable-statement
 +enum-name-style=style_regex:([A-Z0-9]+[a-z0-9]*)+
 +explicit-begin
 -explicit-function-lifetime
+-explicit-parameter-storage-type
 -explicit-task-lifetime
 +forbid-negative-array-dim
 -generate-label
