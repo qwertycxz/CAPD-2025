@@ -246,10 +246,16 @@ extern int putchar(int c);
  * Return: return the actual string length that has been sent out
  *=================================================================
  */
-int
-puts(const char *s)
-{
-	//TODO: Add your driver code here 
+int puts(const char* s) {
+	static const int status = UART_STATUS / 4;
+	static const int tx = UART_TX_FIFO / 4;
+	int length = 0;
+	while (s[length]) {
+		while (uart[status] & UART_TX_FIFO_FULL);
+		uart[tx] = s[length];
+		length++;
+	}
+	return length;
 }
 
 int
