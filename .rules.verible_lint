@@ -21,4 +21,5 @@
 -struct-union-name-style
 +suspicious-semicolon
 +undersized-binary-literal=oct:true;hex:true;lint_zero:true
+-unpacked-dimensions-range-ordering
 +uvm-macro-semicolon
