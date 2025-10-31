@@ -114,7 +114,7 @@ module icache_top(
 	end
 	wire[`TAG_LEN - 1:0] tag[0:`CACHE_WAY - 1];
 	for (genvar i = 0; i < `CACHE_WAY; i = i + 1) begin
-		assign hit[i] = valid[i] & (from_cpu_inst_req_addr[31:8] == tag[i]);
+		assign hit[i] = valid[i] & from_cpu_inst_req_addr[31:8] == tag[i];
 	end
 	always @(*) begin
 		case (current)
@@ -169,8 +169,26 @@ module icache_top(
 		endcase
 	end
 
+	reg[2:0] offset_from_ram;
+	always @(posedge clk) begin
+		case (current)
+			RECEIVE: begin
+				if (from_mem_rd_rsp_valid) begin
+					offset_from_ram <= offset_from_ram + 1;
+				end
+			end
+			default: begin
+				offset_from_ram <= 0;
+			end
+		endcase
+	end
 	reg[`LINE_LEN - 1:0] line_from_ram;
-	wire[`CACHE_WAY - 1:0] write = (1 << way) & {4{current == RESPONSE}};
+	always @(posedge clk) begin
+		if (from_mem_rd_rsp_valid & current == RECEIVE) begin
+			line_from_ram[offset_from_ram * 32+:32] <= from_mem_rd_rsp_data;
+		end
+	end
+	wire[`CACHE_WAY - 1:0] write = 1 << way & {4{current == RESPONSE}};
 	wire[`LINE_LEN-1:0] line_from_cache[0:`CACHE_WAY - 1];
 	for (genvar i = 0; i < `CACHE_WAY; i = i + 1) begin
 		data_array data(clk, address[2:0], address[2:0], write[i], line_from_ram, line_from_cache[i]);
@@ -201,7 +219,7 @@ module icache_top(
 	reg idle, response;
 	always @(posedge clk) begin
 		idle <= current == IDLE;
-		response <= (current == HIT) | (current == RESPONSE);
+		response <= current == HIT | current == RESPONSE;
 	end
 	assign to_cpu_cache_rsp_valid = response;
 	assign to_cpu_inst_req_ready = idle;
@@ -214,22 +232,4 @@ module icache_top(
 	end
 	assign to_mem_rd_rsp_ready = receive;
 	assign to_mem_rd_req_valid = request;
-	reg[2:0] offset_from_ram;
-	always @(posedge clk) begin
-		case (current)
-			RECEIVE: begin
-				if (from_mem_rd_rsp_valid) begin
-					offset_from_ram <= offset_from_ram + 1;
-				end
-			end
-			default: begin
-				offset_from_ram <= 0;
-			end
-		endcase
-	end
-	always @(posedge clk) begin
-		if (from_mem_rd_rsp_valid & (current == RECEIVE)) begin
-			line_from_ram[offset_from_ram * 32+:32] <= from_mem_rd_rsp_data;
-		end
-	end
 endmodule
