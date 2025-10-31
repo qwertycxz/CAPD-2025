@@ -128,9 +128,10 @@ module dcache_top(
 		end
 	end
 	wire[`TAG_LEN - 1:0] tag[0:`CACHE_WAY - 1];
-	for (genvar i = 0; i < `CACHE_WAY; i = i + 1) begin
-		assign hit[i] = valid[i] & (from_cpu_mem_req_addr[31:8] == tag[i]);
-	end
+	assign hit[0] = valid[0] & (from_cpu_mem_req_addr[31:8] == tag[0]);
+	assign hit[1] = valid[1] & (from_cpu_mem_req_addr[31:8] == tag[1]);
+	assign hit[2] = valid[2] & (from_cpu_mem_req_addr[31:8] == tag[2]);
+	assign hit[3] = valid[3] & (from_cpu_mem_req_addr[31:8] == tag[3]);
 	reg[`CACHE_WAY - 1:0] dirty_array[0:`CACHE_SET - 1];
 	always @(posedge clk) begin
 		if (cache_current) begin
@@ -325,10 +326,14 @@ module dcache_top(
 		endcase
 	end
 	wire[`CACHE_WAY - 1:0] write = (1 << way) & {4{cache_current & ((current == RESPONSE) | (current == BACK))}};
-	for (genvar i = 0; i < `CACHE_WAY; i = i + 1) begin
-		data_array data(clk, address_from_cpu[2:0], address_from_cpu[2:0], write[i], line_to_cache, line_from_cache[i]);
-		tag_array tag(clk, address_from_cpu[2:0], from_cpu_mem_req_addr[7:5], write[i], address_from_cpu[26:3], tag[i]);
-	end
+	data_array data_0(clk, address_from_cpu[2:0], address_from_cpu[2:0], write[0], line_to_cache, line_from_cache[0]);
+	tag_array tag_0(clk, address_from_cpu[2:0], from_cpu_mem_req_addr[7:5], write[0], address_from_cpu[26:3], tag[0]);
+	data_array data_1(clk, address_from_cpu[2:0], address_from_cpu[2:0], write[1], line_to_cache, line_from_cache[1]);
+	tag_array tag_1(clk, address_from_cpu[2:0], from_cpu_mem_req_addr[7:5], write[1], address_from_cpu[26:3], tag[1]);
+	data_array data_2(clk, address_from_cpu[2:0], address_from_cpu[2:0], write[2], line_to_cache, line_from_cache[2]);
+	tag_array tag_2(clk, address_from_cpu[2:0], from_cpu_mem_req_addr[7:5], write[2], address_from_cpu[26:3], tag[2]);
+	data_array data_3(clk, address_from_cpu[2:0], address_from_cpu[2:0], write[3], line_to_cache, line_from_cache[3]);
+	tag_array tag_3(clk, address_from_cpu[2:0], from_cpu_mem_req_addr[7:5], write[3], address_from_cpu[26:3], tag[3]);
 
 	reg[31:0] data_to_cpu;
 	always @(posedge clk) begin
