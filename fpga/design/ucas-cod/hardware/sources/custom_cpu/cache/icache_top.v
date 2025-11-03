@@ -113,9 +113,10 @@ module icache_top(
 		end
 	end
 	wire[`TAG_LEN - 1:0] tag[0:`CACHE_WAY - 1];
-	for (genvar i = 0; i < `CACHE_WAY; i = i + 1) begin
-		assign hit[i] = valid[i] & (from_cpu_inst_req_addr[31:8] == tag[i]);
-	end
+	assign hit[0] = valid[0] & (from_cpu_inst_req_addr[31:8] == tag[0]);
+	assign hit[1] = valid[1] & (from_cpu_inst_req_addr[31:8] == tag[1]);
+	assign hit[2] = valid[2] & (from_cpu_inst_req_addr[31:8] == tag[2]);
+	assign hit[3] = valid[3] & (from_cpu_inst_req_addr[31:8] == tag[3]);
 	always @(*) begin
 		case (current)
 			IDLE: begin
@@ -172,10 +173,14 @@ module icache_top(
 	reg[`LINE_LEN - 1:0] line_from_ram;
 	wire[`CACHE_WAY - 1:0] write = (1 << way) & {4{current == RESPONSE}};
 	wire[`LINE_LEN-1:0] line_from_cache[0:`CACHE_WAY - 1];
-	for (genvar i = 0; i < `CACHE_WAY; i = i + 1) begin
-		data_array data(clk, address[2:0], address[2:0], write[i], line_from_ram, line_from_cache[i]);
-		tag_array tag(clk, address[2:0], from_cpu_inst_req_addr[7:5], write[i], address[26:3], tag[i]);
-	end
+	data_array data0(clk, address[2:0], address[2:0], write[0], line_from_ram, line_from_cache[0]);
+	tag_array tag0(clk, address[2:0], from_cpu_inst_req_addr[7:5], write[0], address[26:3], tag[0]);
+	data_array data1(clk, address[2:0], address[2:0], write[1], line_from_ram, line_from_cache[1]);
+	tag_array tag1(clk, address[2:0], from_cpu_inst_req_addr[7:5], write[1], address[26:3], tag[1]);
+	data_array data2(clk, address[2:0], address[2:0], write[2], line_from_ram, line_from_cache[2]);
+	tag_array tag2(clk, address[2:0], from_cpu_inst_req_addr[7:5], write[2], address[26:3], tag[2]);
+	data_array data3(clk, address[2:0], address[2:0], write[3], line_from_ram, line_from_cache[3]);
+	tag_array tag3(clk, address[2:0], from_cpu_inst_req_addr[7:5], write[3], address[26:3], tag[3]);
 
 	reg[2:0] offset_to_cpu;
 	always @(posedge clk) begin
