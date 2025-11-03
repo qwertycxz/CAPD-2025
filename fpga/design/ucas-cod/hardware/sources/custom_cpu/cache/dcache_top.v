@@ -360,13 +360,18 @@ module dcache_top(
 
 	assign to_mem_rd_req_addr = address_from_cpu << 5;
 	assign to_mem_wr_data_strb = 4'b1111;
-	reg[`TAG_LEN + $clog2(`CACHE_SET) - 1:0] address_from_cache;
+	reg[31:0] address_from_cache;
 	always @(posedge clk) begin
 		if (current == IDLE) begin
-			address_from_cache <= {tag[replace], from_cpu_mem_req_addr[7:5]};
+			if (cache_next) begin
+				address_from_cache <= {tag[replace], from_cpu_mem_req_addr[7:5], 5'd0};
+			end
+			else begin
+				address_from_cache <= from_cpu_mem_req_addr;
+			end
 		end
 	end
-	assign to_mem_wr_req_addr = address_from_cache << 5;
+	assign to_mem_wr_req_addr = address_from_cache;
 	reg last, receive_next, request, transmit, transmit0;
 	always @(posedge clk) begin
 		last <= next == LAST;
