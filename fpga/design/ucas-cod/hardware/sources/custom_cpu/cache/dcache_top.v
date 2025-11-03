@@ -5,85 +5,419 @@
 `define TAG_LEN		24
 `define LINE_LEN	256
 
-module dcache_top (
-	input	      clk,
-	input	      rst,
-  
-	//CPU interface
-	/** CPU memory/IO access request to Cache: valid signal */
-	input         from_cpu_mem_req_valid,
-	/** CPU memory/IO access request to Cache: 0 for read; 1 for write (when req_valid is high) */
-	input         from_cpu_mem_req,
-	/** CPU memory/IO access request to Cache: address (4 byte alignment) */
-	input  [31:0] from_cpu_mem_req_addr,
-	/** CPU memory/IO access request to Cache: 32-bit write data */
-	input  [31:0] from_cpu_mem_req_wdata,
-	/** CPU memory/IO access request to Cache: 4-bit write strobe */
-	input  [ 3:0] from_cpu_mem_req_wstrb,
-	/** Acknowledgement from Cache: ready to receive CPU memory access request */
-	output        to_cpu_mem_req_ready,
-		
-	/** Cache responses to CPU: valid signal */
-	output        to_cpu_cache_rsp_valid,
-	/** Cache responses to CPU: 32-bit read data */
-	output [31:0] to_cpu_cache_rsp_data,
-	/** Acknowledgement from CPU: Ready to receive read data */
-	input         from_cpu_cache_rsp_ready,
-		
-	//Memory/IO read interface
-	/** Cache sending memory/IO read request: valid signal */
-	output        to_mem_rd_req_valid,
-	/** Cache sending memory read request: address
-	  * 4 byte alignment for I/O read 
-	  * 32 byte alignment for cache read miss */
-	output [31:0] to_mem_rd_req_addr,
-        /** Cache sending memory read request: burst length
-	  * 0 for I/O read (read only one data beat)
-	  * 7 for cache read miss (read eight data beats) */
-	output [ 7:0] to_mem_rd_req_len,
-        /** Acknowledgement from memory: ready to receive memory read request */
-	input	      from_mem_rd_req_ready,
-
-	/** Memory return read data: valid signal of one data beat */
-	input	      from_mem_rd_rsp_valid,
-	/** Memory return read data: 32-bit one data beat */
-	input  [31:0] from_mem_rd_rsp_data,
-	/** Memory return read data: if current data beat is the last in this burst data transmission */
-	input	      from_mem_rd_rsp_last,
-	/** Acknowledgement from cache: ready to receive current data beat */
-	output        to_mem_rd_rsp_ready,
-
-	//Memory/IO write interface
-	/** Cache sending memory/IO write request: valid signal */
-	output        to_mem_wr_req_valid,
-	/** Cache sending memory write request: address
-	  * 4 byte alignment for I/O write 
-	  * 4 byte alignment for cache write miss
-          * 32 byte alignment for cache write-back */
-	output [31:0] to_mem_wr_req_addr,
-        /** Cache sending memory write request: burst length
-          * 0 for I/O write (write only one data beat)
-          * 0 for cache write miss (write only one data beat)
-          * 7 for cache write-back (write eight data beats) */
-	output [ 7:0] to_mem_wr_req_len,
-        /** Acknowledgement from memory: ready to receive memory write request */
-	input         from_mem_wr_req_ready,
-
-	/** Cache sending memory/IO write data: valid signal for current data beat */
-	output        to_mem_wr_data_valid,
-	/** Cache sending memory/IO write data: current data beat */
-	output [31:0] to_mem_wr_data,
-	/** Cache sending memory/IO write data: write strobe
-	  * 4'b1111 for cache write-back 
-	  * other values for I/O write and cache write miss according to the original CPU request*/ 
-	output [ 3:0] to_mem_wr_data_strb,
-	/** Cache sending memory/IO write data: if current data beat is the last in this burst data transmission */
-	output        to_mem_wr_data_last,
-	/** Acknowledgement from memory/IO: ready to receive current data beat */
-	input	      from_mem_wr_data_ready
+module dcache_top(
+	input clk,
+	input rst,
+	input from_cpu_mem_req_valid,
+	input from_cpu_mem_req,
+	input[31:0] from_cpu_mem_req_addr,
+	input[31:0] from_cpu_mem_req_wdata,
+	input[3:0] from_cpu_mem_req_wstrb,
+	output to_cpu_mem_req_ready,
+	output to_cpu_cache_rsp_valid,
+	output[31:0] to_cpu_cache_rsp_data,
+	input from_cpu_cache_rsp_ready,
+	output to_mem_rd_req_valid,
+	output[31:0] to_mem_rd_req_addr,
+	output[7:0] to_mem_rd_req_len,
+	input from_mem_rd_req_ready,
+	input from_mem_rd_rsp_valid,
+	input[31:0] from_mem_rd_rsp_data,
+	input from_mem_rd_rsp_last,
+	output to_mem_rd_rsp_ready,
+	output to_mem_wr_req_valid,
+	output[31:0] to_mem_wr_req_addr,
+	output[7:0] to_mem_wr_req_len,
+	input from_mem_wr_req_ready,
+	output to_mem_wr_data_valid,
+	output[31:0] to_mem_wr_data,
+	output[3:0] to_mem_wr_data_strb,
+	output to_mem_wr_data_last,
+	input from_mem_wr_data_ready
 );
+	localparam INIT = 0, IDLE = 1, HIT = 2, REQUEST = 3, RECEIVE = 4, RESPONSE = 5, TRANSMIT = 6, LAST = 7, WRITE = 8, BACK = 9;
+	reg[3:0] current, next;
+	always @(posedge clk) begin
+		if (rst) begin
+			current <= INIT;
+		end
+		else begin
+			current <= next;
+		end
+	end
 
-  //TODO: Please add your D-Cache code here
+	reg wr;
+	reg[`TAG_LEN + $clog2(`CACHE_SET) - 1:0] address_from_cpu;
+	always @(posedge clk) begin
+		if (current == IDLE) begin
+			address_from_cpu <= from_cpu_mem_req_addr[31:5];
+			wr <= from_cpu_mem_req;
+		end
+	end
+	reg[`CACHE_WAY - 1:0] lru[0:`CACHE_SET - 1][0:`CACHE_WAY - 1];
+	reg[$clog2(`CACHE_WAY) - 1:0] way;
+	wire cache_current = address_from_cpu && !address_from_cpu[26:25];
+	always @(posedge clk) begin
+		case (current)
+			HIT, RESPONSE, WRITE: begin
+				if (cache_current) begin
+					lru[address_from_cpu[2:0]][way] <= 4'b1111;
+					lru[address_from_cpu[2:0]][0][way] <= 0;
+					lru[address_from_cpu[2:0]][1][way] <= 0;
+					lru[address_from_cpu[2:0]][2][way] <= 0;
+					lru[address_from_cpu[2:0]][3][way] <= 0;
+				end
+			end
+		endcase
+	end
+	reg[`CACHE_WAY - 1:0] valid_array[0:`CACHE_SET - 1];
+	always @(posedge clk) begin
+		case (current)
+			INIT: begin
+				valid_array[0] <= 0;
+				valid_array[1] <= 0;
+				valid_array[2] <= 0;
+				valid_array[3] <= 0;
+				valid_array[4] <= 0;
+				valid_array[5] <= 0;
+				valid_array[6] <= 0;
+				valid_array[7] <= 0;
+			end
+			HIT, RESPONSE, WRITE: begin
+				if (cache_current) begin
+					valid_array[address_from_cpu[2:0]][way] <= 1;
+				end
+			end
+		endcase
+	end
+	wire[`CACHE_WAY - 1:0] valid = valid_array[from_cpu_mem_req_addr[7:5]];
+	wire[$clog2(`CACHE_WAY) - 1:0] replace =
+		!lru[from_cpu_mem_req_addr[7:5]][0] ? 0 :
+		!lru[from_cpu_mem_req_addr[7:5]][1] ? 1 :
+		!lru[from_cpu_mem_req_addr[7:5]][2] ? 2 : 3;
+	wire[`CACHE_WAY - 1:0] hit;
+	always @(posedge clk) begin
+		if (current == IDLE) begin
+			if (hit[0]) begin
+				way <= 0;
+			end
+			else if (hit[1]) begin
+				way <= 1;
+			end
+			else if (hit[2]) begin
+				way <= 2;
+			end
+			else if (hit[3]) begin
+				way <= 3;
+			end
+			else if (~valid[0]) begin
+				way <= 0;
+			end
+			else if (~valid[1]) begin
+				way <= 1;
+			end
+			else if (~valid[2]) begin
+				way <= 2;
+			end
+			else if (~valid[3]) begin
+				way <= 3;
+			end
+			else begin
+				way <= replace;
+			end
+		end
+	end
+	wire[`TAG_LEN - 1:0] tag[0:`CACHE_WAY - 1];
+	for (genvar i = 0; i < `CACHE_WAY; i = i + 1) begin
+		assign hit[i] = valid[i] & (from_cpu_mem_req_addr[31:8] == tag[i]);
+	end
+	reg[`CACHE_WAY - 1:0] dirty_array[0:`CACHE_SET - 1];
+	always @(posedge clk) begin
+		if (cache_current) begin
+			case (current)
+				RESPONSE: begin
+					dirty_array[address_from_cpu[2:0]][way] <= 0;
+				end
+				WRITE: begin
+					dirty_array[address_from_cpu[2:0]][way] <= 1;
+				end
+			endcase
+		end
+	end
+	wire cache_next = from_cpu_mem_req_addr[29:5] && !from_cpu_mem_req_addr[31:30];
+	reg[2:0] offset_to_ram;
+	always @(*) begin
+		case (current)
+			IDLE: begin
+				if (from_cpu_mem_req_valid) begin
+					if (hit) begin
+						if (from_cpu_mem_req) begin
+							next = WRITE;
+						end
+						else begin
+							next = HIT;
+						end
+					end
+					else if (cache_next) begin
+						if (dirty_array[from_cpu_mem_req_addr[7:5]][replace] & (&valid)) begin
+							next = TRANSMIT;
+						end
+						else begin
+							next = REQUEST;
+						end
+					end
+					else if (from_cpu_mem_req) begin
+						next = TRANSMIT;
+					end
+					else begin
+						next = REQUEST;
+					end
+				end
+				else begin
+					next = IDLE;
+				end
+			end
+			HIT: begin
+				if (from_cpu_cache_rsp_ready) begin
+					next = IDLE;
+				end
+				else begin
+					next = HIT;
+				end
+			end
+			REQUEST: begin
+				if (from_mem_rd_req_ready) begin
+					next = RECEIVE;
+				end
+				else begin
+					next = REQUEST;
+				end
+			end
+			RECEIVE: begin
+				if (from_mem_rd_rsp_valid & from_mem_rd_rsp_last) begin
+					if (wr) begin
+						next = WRITE;
+					end
+					else begin
+						next = RESPONSE;
+					end
+				end
+				else begin
+					next = RECEIVE;
+				end
+			end
+			RESPONSE: begin
+				if (from_cpu_cache_rsp_ready) begin
+					next = IDLE;
+				end
+				else begin
+					next = RESPONSE;
+				end
+			end
+			TRANSMIT: begin
+				if (cache_current) begin
+					if (from_mem_wr_data_ready & (offset_to_ram == 7)) begin
+						next = LAST;
+					end
+					else begin
+						next = TRANSMIT;
+					end
+				end
+				else if (from_mem_wr_req_ready) begin
+					next = LAST;
+				end
+				else begin
+					next = TRANSMIT;
+				end
+			end
+			LAST: begin
+				if (from_mem_wr_data_ready) begin
+					if (cache_current) begin
+						next = REQUEST;
+					end
+					else begin
+						next = WRITE;
+					end
+				end
+				else begin
+					next = LAST;
+				end
+			end
+			WRITE: begin
+				next = BACK;
+			end
+			default: begin
+				next = IDLE;
+			end
+		endcase
+	end
 
+	reg receive;
+	always @(posedge clk) begin
+		receive <= current == RECEIVE;
+	end
+	reg[2:0] offset_from_ram;
+	always @(posedge clk) begin
+		case (current)
+			RECEIVE: begin
+				if (from_mem_rd_rsp_valid) begin
+					offset_from_ram <= offset_from_ram + 1;
+				end
+			end
+			default: begin
+				offset_from_ram <= 0;
+			end
+		endcase
+	end
+	reg[2:0] offset_from_cpu;
+	reg[3:0] strobe;
+	reg[31:0] data_from_cpu;
+	always @(posedge clk) begin
+		if (current == IDLE) begin
+			data_from_cpu <= from_cpu_mem_req_wdata;
+			offset_from_cpu <= from_cpu_mem_req_addr[4:2];
+			strobe <= from_cpu_mem_req_wstrb;
+		end
+	end
+	reg[`LINE_LEN - 1:0] line_to_cache;
+	wire[`LINE_LEN-1:0] line_from_cache[0:`CACHE_WAY - 1];
+	wire[7:0] offset_to_cache = (offset_from_cpu & {3{cache_current}}) * 32;
+	always @(posedge clk) begin
+		case (current)
+			RECEIVE, RESPONSE: begin
+				if (from_mem_rd_rsp_valid) begin
+					line_to_cache[offset_from_ram * 32+:32] <= from_mem_rd_rsp_data;
+				end
+			end
+			WRITE, BACK: begin
+				if (cache_current) begin
+					if (~receive) begin
+						line_to_cache <= line_from_cache[way];
+					end
+					case (strobe)
+						4'b0001: begin
+							line_to_cache[offset_to_cache+:8] <= data_from_cpu[7:0];
+						end
+						4'b0010: begin
+							line_to_cache[offset_to_cache + 8+:8] <= data_from_cpu[15:8];
+						end
+						4'b0100: begin
+							line_to_cache[offset_to_cache + 16+:8] <= data_from_cpu[23:16];
+						end
+						4'b1000: begin
+							line_to_cache[offset_to_cache + 24+:8] <= data_from_cpu[31:24];
+						end
+						4'b0011: begin
+							line_to_cache[offset_to_cache+:16] <= data_from_cpu[15:0];
+						end
+						4'b1100: begin
+							line_to_cache[offset_to_cache + 16+:16] <= data_from_cpu[31:16];
+						end
+						default: begin
+							line_to_cache[offset_to_cache+:32] <= data_from_cpu;
+						end
+					endcase
+				end
+			end
+			default: begin
+				line_to_cache <= 0;
+			end
+		endcase
+	end
+	wire[`CACHE_WAY - 1:0] write = (1 << way) & {4{cache_current & ((current == RESPONSE) | (current == BACK))}};
+	for (genvar i = 0; i < `CACHE_WAY; i = i + 1) begin
+		data_array data(clk, address_from_cpu[2:0], (current == IDLE) ? from_cpu_mem_req_addr[7:5] : address_from_cpu[2:0], write[i], line_to_cache, line_from_cache[i]);
+		tag_array tag(clk, address_from_cpu[2:0], from_cpu_mem_req_addr[7:5], write[i], address_from_cpu[26:3], tag[i]);
+	end
+
+	reg[31:0] data_to_cpu;
+	always @(posedge clk) begin
+		case (current)
+			HIT: begin
+				data_to_cpu <= line_from_cache[way][offset_to_cache+:32];
+			end
+			RESPONSE: begin
+				data_to_cpu <= line_to_cache[offset_to_cache+:32];
+			end
+			default: begin
+				data_to_cpu <= 0;
+			end
+		endcase
+	end
+	assign to_cpu_cache_rsp_data = data_to_cpu;
+	reg ready, response;
+	always @(posedge clk) begin
+		ready <= (next == HIT) | (next == WRITE) | (next == RESPONSE);
+		response <= (current == HIT) | (current == RESPONSE);
+	end
+	assign to_cpu_cache_rsp_valid = response;
+	assign to_cpu_mem_req_ready = ready;
+
+	assign to_mem_rd_req_addr = address_from_cpu << 5;
+	assign to_mem_wr_data_strb = 4'b1111;
+	reg[31:0] address_from_cache;
+	always @(posedge clk) begin
+		if (current == IDLE) begin
+			if (cache_next) begin
+				address_from_cache <= {tag[replace], from_cpu_mem_req_addr[7:5], 5'd0};
+			end
+			else begin
+				address_from_cache <= from_cpu_mem_req_addr;
+			end
+		end
+	end
+	assign to_mem_wr_req_addr = address_from_cache;
+	reg last, receive_next, request, transmit, transmit0;
+	always @(posedge clk) begin
+		last <= ((next == TRANSMIT) & ~cache_next) | ((current == TRANSMIT) & ~cache_current) | (next == LAST);
+		receive_next <= next == RECEIVE;
+		request <= next == REQUEST;
+		transmit <= (next == TRANSMIT) | (next == LAST);
+		transmit0 <= (next == TRANSMIT) & (~(from_mem_wr_req_ready & transmit0)) & (!offset_to_ram);
+	end
+	assign to_mem_wr_data_last = last;
+	assign to_mem_rd_rsp_ready = receive_next;
+	assign to_mem_rd_req_valid = request;
+	assign to_mem_wr_data_valid = transmit;
+	assign to_mem_wr_req_valid = transmit0;
+	reg[7:0] length;
+	always @(posedge clk) begin
+		if (current == IDLE) begin
+			length <= cache_next * 7;
+		end
+	end
+	assign to_mem_rd_req_len = length;
+	assign to_mem_wr_req_len = length;
+	always @(posedge clk) begin
+		case (current)
+			TRANSMIT: begin
+				if (from_mem_wr_data_ready | from_mem_wr_req_ready) begin
+					offset_to_ram <= offset_to_ram + 1;
+				end
+			end
+			default: begin
+				offset_to_ram <= 0;
+			end
+		endcase
+	end
+	reg[31:0] data_to_ram;
+	always @(posedge clk) begin
+		if (current == IDLE) begin
+			if (cache_next) begin
+				data_to_ram <= line_from_cache[replace][31:0];
+			end
+			else begin
+				data_to_ram <= from_cpu_mem_req_wdata;
+			end
+		end
+		else if ((from_mem_wr_data_ready | from_mem_wr_req_ready) & current == TRANSMIT) begin
+			if (cache_current) begin
+				data_to_ram <= line_from_cache[way][offset_to_ram * 32+:32];
+			end
+			else begin
+				data_to_ram <= data_from_cpu;
+			end
+		end
+	end
+	assign to_mem_wr_data = data_to_ram;
 endmodule
-
