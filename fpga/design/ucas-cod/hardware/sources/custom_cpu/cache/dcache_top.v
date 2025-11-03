@@ -224,7 +224,7 @@ module dcache_top(
 						next = TRANSMIT;
 					end
 				end
-				else if (from_mem_wr_data_ready & (offset_to_ram == 1)) begin
+				else if (from_mem_wr_req_ready) begin
 					next = LAST;
 				end
 				else begin
@@ -326,13 +326,13 @@ module dcache_top(
 		endcase
 	end
 	wire[`CACHE_WAY - 1:0] write = (1 << way) & {4{cache_current & ((current == RESPONSE) | (current == BACK))}};
-	data_array data_0(clk, address_from_cpu[2:0], address_from_cpu[2:0], write[0], line_to_cache, line_from_cache[0]);
+	data_array data_0(clk, address_from_cpu[2:0], (current == IDLE) ? from_cpu_mem_req_addr[7:5] : address_from_cpu[2:0], write[0], line_to_cache, line_from_cache[0]);
 	tag_array tag_0(clk, address_from_cpu[2:0], from_cpu_mem_req_addr[7:5], write[0], address_from_cpu[26:3], tag[0]);
-	data_array data_1(clk, address_from_cpu[2:0], address_from_cpu[2:0], write[1], line_to_cache, line_from_cache[1]);
+	data_array data_1(clk, address_from_cpu[2:0], (current == IDLE) ? from_cpu_mem_req_addr[7:5] : address_from_cpu[2:0], write[1], line_to_cache, line_from_cache[1]);
 	tag_array tag_1(clk, address_from_cpu[2:0], from_cpu_mem_req_addr[7:5], write[1], address_from_cpu[26:3], tag[1]);
-	data_array data_2(clk, address_from_cpu[2:0], address_from_cpu[2:0], write[2], line_to_cache, line_from_cache[2]);
+	data_array data_2(clk, address_from_cpu[2:0], (current == IDLE) ? from_cpu_mem_req_addr[7:5] : address_from_cpu[2:0], write[2], line_to_cache, line_from_cache[2]);
 	tag_array tag_2(clk, address_from_cpu[2:0], from_cpu_mem_req_addr[7:5], write[2], address_from_cpu[26:3], tag[2]);
-	data_array data_3(clk, address_from_cpu[2:0], address_from_cpu[2:0], write[3], line_to_cache, line_from_cache[3]);
+	data_array data_3(clk, address_from_cpu[2:0], (current == IDLE) ? from_cpu_mem_req_addr[7:5] : address_from_cpu[2:0], write[3], line_to_cache, line_from_cache[3]);
 	tag_array tag_3(clk, address_from_cpu[2:0], from_cpu_mem_req_addr[7:5], write[3], address_from_cpu[26:3], tag[3]);
 
 	reg[31:0] data_to_cpu;
@@ -374,11 +374,11 @@ module dcache_top(
 	assign to_mem_wr_req_addr = address_from_cache;
 	reg last, receive_next, request, transmit, transmit0;
 	always @(posedge clk) begin
-		last <= next == LAST;
+		last <= ((next == TRANSMIT) & ~cache_next) | ((current == TRANSMIT) & ~cache_current) | (next == LAST);
 		receive_next <= next == RECEIVE;
 		request <= next == REQUEST;
 		transmit <= (next == TRANSMIT) | (next == LAST);
-		transmit0 <= (next == TRANSMIT) & (~from_mem_wr_req_ready) & (!offset_to_ram);
+		transmit0 <= (next == TRANSMIT) & (~(from_mem_wr_req_ready & transmit0)) & (!offset_to_ram);
 	end
 	assign to_mem_wr_data_last = last;
 	assign to_mem_rd_rsp_ready = receive_next;
@@ -407,7 +407,15 @@ module dcache_top(
 	end
 	reg[31:0] data_to_ram;
 	always @(posedge clk) begin
-		if (from_mem_wr_data_ready & current == TRANSMIT) begin
+		if (current == IDLE) begin
+			if (cache_next) begin
+				data_to_ram <= line_from_cache[replace][31:0];
+			end
+			else begin
+				data_to_ram <= from_cpu_mem_req_wdata;
+			end
+		end
+		else if ((from_mem_wr_data_ready | from_mem_wr_req_ready) & current == TRANSMIT) begin
 			if (cache_current) begin
 				data_to_ram <= line_from_cache[way][offset_to_ram * 32+:32];
 			end
