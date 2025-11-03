@@ -59,6 +59,40 @@ module dcache_top(
 	wire cache_current = address_from_cpu && !address_from_cpu[26:25];
 	always @(posedge clk) begin
 		case (current)
+			INIT: begin
+				lru[0][0] <= 0;
+				lru[0][1] <= 0;
+				lru[0][2] <= 0;
+				lru[0][3] <= 0;
+				lru[1][0] <= 0;
+				lru[1][1] <= 0;
+				lru[1][2] <= 0;
+				lru[1][3] <= 0;
+				lru[2][0] <= 0;
+				lru[2][1] <= 0;
+				lru[2][2] <= 0;
+				lru[2][3] <= 0;
+				lru[3][0] <= 0;
+				lru[3][1] <= 0;
+				lru[3][2] <= 0;
+				lru[3][3] <= 0;
+				lru[4][0] <= 0;
+				lru[4][1] <= 0;
+				lru[4][2] <= 0;
+				lru[4][3] <= 0;
+				lru[5][0] <= 0;
+				lru[5][1] <= 0;
+				lru[5][2] <= 0;
+				lru[5][3] <= 0;
+				lru[6][0] <= 0;
+				lru[6][1] <= 0;
+				lru[6][2] <= 0;
+				lru[6][3] <= 0;
+				lru[7][0] <= 0;
+				lru[7][1] <= 0;
+				lru[7][2] <= 0;
+				lru[7][3] <= 0;
+			end
 			HIT, RESPONSE, WRITE: begin
 				if (cache_current) begin
 					lru[address_from_cpu[2:0]][way] <= 4'b1111;
