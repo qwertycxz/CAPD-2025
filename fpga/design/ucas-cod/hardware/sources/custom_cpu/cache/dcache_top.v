@@ -411,7 +411,7 @@ module dcache_top(
 		last <= ((next == TRANSMIT) & ~cache_next) | ((current == TRANSMIT) & ~cache_current) | (next == LAST);
 		receive_next <= next == RECEIVE;
 		request <= next == REQUEST;
-		transmit <= (next == TRANSMIT) | (next == LAST);
+		transmit <= (current == TRANSMIT) | (next == LAST);
 		transmit0 <= (next == TRANSMIT) & (~(from_mem_wr_req_ready & transmit0)) & (!offset_to_ram);
 	end
 	assign to_mem_wr_data_last = last;
