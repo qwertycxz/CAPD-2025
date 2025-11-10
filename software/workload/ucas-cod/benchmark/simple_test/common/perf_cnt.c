@@ -1,9 +1,7 @@
 #include "perf_cnt.h"
 
 unsigned long _uptime() {
-  // TODO [COD]
-  //   You can use this function to access performance counter related with time or cycle.
-  return 0;
+  return *(unsigned long*)0x60010000;
 }
 
 void bench_prepare(Result *res) {
@@ -19,4 +17,3 @@ void bench_done(Result *res) {
   //  Add postprocess code, record performance counters' current states.
   res->msec = _uptime() - res->msec;
 }
-

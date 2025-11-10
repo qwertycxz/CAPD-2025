@@ -78,10 +78,7 @@ int main() {
 
       pass &= succ;
 
-      // TODO [COD]
-      //   A benchmark is finished here, you can use printk to output some informantion.
-      //   `msec' is intended indicate the time (or cycle),
-      //   you can ignore according to your performance counters semantics.
+      printk("%u\n", msec);
     }
   }
 
@@ -146,4 +143,3 @@ uint32_t checksum(void *start, void *end) {
   hash += hash << 5;
   return hash;
 }
-
