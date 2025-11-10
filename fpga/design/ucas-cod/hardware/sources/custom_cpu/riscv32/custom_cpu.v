@@ -550,4 +550,15 @@ module custom_cpu(
 		end
 	end
 	assign inst_retire = {RF_wen, rd_address, rd_data, pc_retire};
+
+	reg[31:0] cycle;
+	always @(posedge clk) begin
+		if (rst) begin
+			cycle <= 0;
+		end
+		else begin
+			cycle <= cycle + 1;
+		end
+	end
+	assign cpu_perf_cnt_0 = cycle;
 endmodule
