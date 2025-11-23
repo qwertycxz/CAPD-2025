@@ -85,7 +85,7 @@
 \newcommand{\studentNum}{2066K8009900000}
 \newcommand{\major}{计算机科学与技术}
 \newcommand{\labNum}{1}
-\newcommand{\labName}{请按讲义填写实验名称}
+\newcommand{\labName}{处理器核设计}
 %%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 \begin{document}
@@ -96,106 +96,374 @@
 
 \noindent
 $\bullet$
-\textbf{寄存器堆设计}。
-请输入你的实验报告内容。
+\textbf{寄存器堆设计}
 
-如果一段话写不下，可以再这里继续新的段落。
+位宽\verb|`DATA_WIDTH - 1:0|的寄存器堆，包含\verb|(1 << `ADDR_WIDTH) - 1|个寄存器，如下图所示：
 
-\vspace{1ex}
+\begin{figure}[H]
+	\centering
+	\adjincludegraphics[angle=270, trim=0.3\width 0 0.3\width 0, width=10cm]{fig/registers.pdf}
+	\caption{寄存器堆}
+\end{figure}
 
-\noindent
-$\bullet$
-\textbf{ALU设计}。
-请输入你的实验报告内容。
-
-如果一段话写不下，可以再这里继续新的段落。
+若waddr为0，则不进行写操作。读操作时，raddr1和raddr2均可为0，此时读出的数据均总为0。
 
 \vspace{1ex}
 
 \noindent
 $\bullet$
-\textbf{其他关键模块设计}。
-请输入你的实验报告内容。
+\textbf{ALU设计}
 
-如果一段话写不下，可以再这里继续新的段落。
+通过3位ALUop控制两个32位输入A和B的运算，输出Overflow、CarryOut、Zero、Result四个信号，如下图所示：
+
+\begin{figure}[H]
+	\centering
+	\adjincludegraphics[angle=270, trim=0.3\width 0 0.3\width 0, width=10cm]{fig/alu.pdf}
+	\caption{算术逻辑单元（ALU）}
+\end{figure}
+
+主要由两部分组成：计算部分（原理图右下）和选择部分（原理图上半）。
+
+计算部分主要通过$A-B=A+\overline{B}+1$实现加法和减法运算，其他运算通过组合逻辑实现。
+
+\lstset{language=verilog}
+\begin{lstlisting}
+	wire[`DATA_WIDTH - 1:0] b = substract ? ~B : B;
+	assign {CarryOut, sum} = A + substract + b ^ substract << `DATA_WIDTH;
+	assign Overflow = A[`DATA_WIDTH - 1] == b[`DATA_WIDTH - 1] && A[`DATA_WIDTH - 1] != sum[`DATA_WIDTH - 1];
+\end{lstlisting}
+
+选择部分通过多路选择器根据ALUop选择最终的输出Result。
+
+\lstset{language=verilog}
+\begin{lstlisting}
+	assign Result =
+		ALUop == 3'b000 ? A & B :
+		ALUop == 3'b001 ? or_out :
+		ALUop == 3'b011 ? CarryOut :
+		ALUop == 3'b100 ? A ^ B :
+		ALUop == 3'b101 ? ~or_out :
+		ALUop == 3'b111 ? Overflow ^ sum[`DATA_WIDTH - 1] : sum;
+\end{lstlisting}
+
+\vspace{1ex}
+
+\noindent
+$\bullet$
+\textbf{PC+4与PC+\#imm的设计}
+
+RISC-V中允许PC=PC+4、PC=PC+\#imm、PC=rs1+\#imm三种跳转方式。同时允许rd=PC+4与rd=PC+\#imm两种保存PC的方式。本设计在不同周期复用ALU，在IW状态计算PC+4，在ID状态计算PC+\#imm，在EX状态计算rs1+\#imm（或者是其他ALU操作）。具体代码如下：
+
+\lstset{language=verilog}
+\begin{lstlisting}
+	wire[31:0] in1 = (current == IW) | (current == ID) ? pc_current : rs1_data;
+	always @(posedge clk) begin
+		case (next)
+			IF: begin
+				alu_in2 <= 4;
+			end
+			ID: begin
+				case (Instruction[6:0])
+					7'b0010111: begin
+						alu_in2 <= Instruction[31:12] << 12;
+					end
+					7'b1100011: begin
+						alu_in2 <= imm_b;
+					end
+					default: begin
+						alu_in2 <= imm_j;
+					end
+				endcase
+			end
+			EX: begin
+				case (execute_in2)
+					IMMEDIATE: begin
+						alu_in2 <= imm_i;
+					end
+					STORE: begin
+						alu_in2 <= imm_s;
+					end
+					default: begin
+						alu_in2 <= rs2_data;
+					end
+				endcase
+			end
+			default: begin
+				alu_in2 <= alu_in2;
+			end
+		endcase
+	end
+	alu alu_unique(in1, alu_in2, (current == IW) | (current == ID) ? 3'b010 : execute_operation, overflow, carry, zero, alu_out);
+\end{lstlisting}
+
+本设计除周期计数器（周期计数器每个周期都要+1因此无法复用ALU）外，仅使用了1个ALU与1个位移器，没有使用任何其他的加法器等资源。
+
+\vspace{1ex}
+
+\noindent
+$\bullet$
+\textbf{I-Cache设计}
+
+\begin{figure}[H]
+	\centering
+	\begin{tikzpicture}[scale=0.2]
+		\tikzstyle{every node}+=[inner sep=0pt]
+		\draw [black] (9.9,-9.9) circle (3);
+		\draw (9.9,-9.9) node {$INIT$};
+		\draw [black] (9.9,-9.9) circle (2.4);
+		\draw [black] (22.7,-9.9) circle (3);
+		\draw (22.7,-9.9) node {$IDLE$};
+		\draw [black] (35.7,-9.9) circle (3);
+		\draw (35.7,-9.9) node {$HIT$};
+		\draw [black] (35.7,-20.5) circle (3);
+		\draw (35.7,-20.5) node {$REQ$};
+		\draw [black] (22.7,-20.5) circle (3);
+		\draw (22.7,-20.5) node {$RX$};
+		\draw [black] (9.9,-20.5) circle (3);
+		\draw (9.9,-20.5) node {$RSP$};
+		\draw [black] (12.9,-9.9) -- (19.7,-9.9);
+		\fill [black] (19.7,-9.9) -- (18.9,-9.4) -- (18.9,-10.4);
+		\draw [black] (21.377,-7.22) arc (234:-54:2.25);
+		\fill [black] (24.02,-7.22) -- (24.9,-6.87) -- (24.09,-6.28);
+		\draw [black] (32.7,-9.9) -- (25.7,-9.9);
+		\fill [black] (25.7,-9.9) -- (26.5,-10.4) -- (26.5,-9.4);
+		\draw [black] (25.7,-9.9) -- (32.7,-9.9);
+		\fill [black] (32.7,-9.9) -- (31.9,-9.4) -- (31.9,-10.4);
+		\draw [black] (34.377,-7.22) arc (234:-54:2.25);
+		\fill [black] (37.02,-7.22) -- (37.9,-6.87) -- (37.09,-6.28);
+		\draw [black] (25.03,-11.8) -- (33.37,-18.6);
+		\fill [black] (33.37,-18.6) -- (33.07,-17.71) -- (32.44,-18.49);
+		\draw [black] (37.023,-23.18) arc (54:-234:2.25);
+		\fill [black] (34.38,-23.18) -- (33.5,-23.53) -- (34.31,-24.12);
+		\draw [black] (32.7,-20.5) -- (25.7,-20.5);
+		\fill [black] (25.7,-20.5) -- (26.5,-21) -- (26.5,-20);
+		\draw [black] (24.023,-23.18) arc (54:-234:2.25);
+		\fill [black] (21.38,-23.18) -- (20.5,-23.53) -- (21.31,-24.12);
+		\draw [black] (11.223,-23.18) arc (54:-234:2.25);
+		\fill [black] (8.58,-23.18) -- (7.7,-23.53) -- (8.51,-24.12);
+		\draw [black] (19.7,-20.5) -- (12.9,-20.5);
+		\fill [black] (12.9,-20.5) -- (13.7,-21) -- (13.7,-20);
+		\draw [black] (12.21,-18.59) -- (20.39,-11.81);
+		\fill [black] (20.39,-11.81) -- (19.45,-11.94) -- (20.09,-12.71);
+	\end{tikzpicture}
+	\caption{I-Cache状态机}
+\end{figure}
+
+$\bullet$
+HIT：命中，向CPU返回指令；
+
+$\bullet$
+REQ：请求，未命中时，向RAM发送请求；
+
+$\bullet$
+RX：接收，接收来自RAM的数据，猝发传输接收8次后转移到RSP；
+
+$\bullet$
+RSP：响应，将接收到地数据存入Cache，同时返回给CPU。
+
+注：当前I-Cache位于exp3分支，暂未合入主分支。
+
+\vspace{1ex}
+
+\noindent
+$\bullet$
+\textbf{D-Cache设计}
+
+采取写分配（Write Allocate）策略，即写操作时若未命中，则先从内存中读取对应块到Cache，再进行写操作。
+
+\begin{figure}[H]
+	\centering
+	\begin{tikzpicture}[scale=0.2]
+		\tikzstyle{every node}+=[inner sep=0pt]
+		\draw [black] (9.9,-25.5) circle (3);
+		\draw (9.9,-25.5) node {$INIT$};
+		\draw [black] (9.9,-25.5) circle (2.4);
+		\draw [black] (22.7,-25.5) circle (3);
+		\draw (22.7,-25.5) node {$IDLE$};
+		\draw [black] (35.7,-25.5) circle (3);
+		\draw (35.7,-25.5) node {$HIT$};
+		\draw [black] (35.7,-38.3) circle (3);
+		\draw (35.7,-38.3) node {$REQ$};
+		\draw [black] (22.7,-38.3) circle (3);
+		\draw (22.7,-38.3) node {$RX$};
+		\draw [black] (9.9,-38.3) circle (3);
+		\draw (9.9,-38.3) node {$RSP$};
+		\draw [black] (49.3,-38.3) circle (3);
+		\draw (49.3,-38.3) node {$TX$};
+		\draw [black] (49.3,-25.5) circle (3);
+		\draw (49.3,-25.5) node {$LAST$};
+		\draw [black] (35.7,-10.5) circle (3);
+		\draw (35.7,-10.5) node {$WR$};
+		\draw [black] (22.7,-10.5) circle (3);
+		\draw (22.7,-10.5) node {$BACK$};
+		\draw [black] (12.9,-25.5) -- (19.7,-25.5);
+		\fill [black] (19.7,-25.5) -- (18.9,-25) -- (18.9,-26);
+		\draw [black] (24.023,-28.18) arc (54:-234:2.25);
+		\fill [black] (21.38,-28.18) -- (20.5,-28.53) -- (21.31,-29.12);
+		\draw [black] (32.7,-25.5) -- (25.7,-25.5);
+		\fill [black] (25.7,-25.5) -- (26.5,-26) -- (26.5,-25);
+		\draw [black] (25.7,-25.5) -- (32.7,-25.5);
+		\fill [black] (32.7,-25.5) -- (31.9,-25) -- (31.9,-26);
+		\draw [black] (34.377,-22.82) arc (234:-54:2.25);
+		\fill [black] (37.02,-22.82) -- (37.9,-22.47) -- (37.09,-21.88);
+		\draw [black] (24.84,-27.6) -- (33.56,-36.2);
+		\fill [black] (33.56,-36.2) -- (33.34,-35.28) -- (32.64,-35.99);
+		\draw [black] (37.023,-40.98) arc (54:-234:2.25);
+		\fill [black] (34.38,-40.98) -- (33.5,-41.33) -- (34.31,-41.92);
+		\draw [black] (32.7,-38.3) -- (25.7,-38.3);
+		\fill [black] (25.7,-38.3) -- (26.5,-38.8) -- (26.5,-37.8);
+		\draw [black] (24.023,-40.98) arc (54:-234:2.25);
+		\fill [black] (21.38,-40.98) -- (20.5,-41.33) -- (21.31,-41.92);
+		\draw [black] (11.223,-40.98) arc (54:-234:2.25);
+		\fill [black] (8.58,-40.98) -- (7.7,-41.33) -- (8.51,-41.92);
+		\draw [black] (19.7,-38.3) -- (12.9,-38.3);
+		\fill [black] (12.9,-38.3) -- (13.7,-38.8) -- (13.7,-37.8);
+		\draw [black] (12.02,-36.18) -- (20.58,-27.62);
+		\fill [black] (20.58,-27.62) -- (19.66,-27.83) -- (20.37,-28.54);
+		\draw [black] (49.3,-35.3) -- (49.3,-28.5);
+		\fill [black] (49.3,-28.5) -- (48.8,-29.3) -- (49.8,-29.3);
+		\draw [black] (47.12,-27.56) -- (37.88,-36.24);
+		\fill [black] (37.88,-36.24) -- (38.81,-36.06) -- (38.12,-35.33);
+		\draw [black] (47.28,-23.28) -- (37.72,-12.72);
+		\fill [black] (37.72,-12.72) -- (37.88,-13.65) -- (38.62,-12.98);
+		\draw [black] (32.7,-10.5) -- (25.7,-10.5);
+		\fill [black] (25.7,-10.5) -- (26.5,-11) -- (26.5,-10);
+		\draw [black] (22.7,-13.5) -- (22.7,-22.5);
+		\fill [black] (22.7,-22.5) -- (23.2,-21.7) -- (22.2,-21.7);
+		\draw [black] (24.66,-23.23) -- (33.74,-12.77);
+		\fill [black] (33.74,-12.77) -- (32.83,-13.04) -- (33.59,-13.7);
+		\draw [black] (25.4,-26.8) -- (46.6,-37);
+		\fill [black] (46.6,-37) -- (46.09,-36.2) -- (45.66,-37.1);
+		\draw [black] (23.97,-35.58) -- (34.43,-13.22);
+		\fill [black] (34.43,-13.22) -- (33.64,-13.73) -- (34.54,-14.15);
+		\draw [black] (50.623,-40.98) arc (54:-234:2.25);
+		\fill [black] (47.98,-40.98) -- (47.1,-41.33) -- (47.91,-41.92);
+		\draw [black] (47.977,-22.82) arc (234:-54:2.25);
+		\fill [black] (50.62,-22.82) -- (51.5,-22.47) -- (50.69,-21.88);
+	\end{tikzpicture}
+	\caption{D-Cache状态机}
+\end{figure}
+
+$\bullet$
+WR: 若非I/O地址段，则将CPU给出的数据写入Cache；
+
+$\bullet$
+BACK: 告知CPU写操作完成；
+
+$\bullet$
+RX：读取时操作同I-Cache，写分配时在猝发传输结束后直接转移到WR状态；
+
+$\bullet$
+TX：将数据写入RAM，猝发传输写入7次后转移到LAST状态，非猝发传输在RAM准备接收数据时转移到LAST状态；
+
+$\bullet$
+LAST：写入RAM最后一字节的数据，正常写回则转移到REQ状态，I/O地址段则转移到WR状态。
+
+无论读写，只要换出的块脏，就要先TX写回RAM再RX；或者如果要写入I/O地址段，就要TX后直接结束。最复杂的一种情况即写分配时换出脏块，需要先TX写回，再RX读入新块，最后WR写入数据。
+
+注：当前D-Cache位于exp3分支，暂未合入主分支。CI/CD未能通过但本地测试通过，原因未知。
+
+\begin{figure}[H]
+	\centering
+	\adjincludegraphics[width=15cm]{fig/d-cache.pdf}
+	\caption{D-Cache波形图}
+\end{figure}
 
 \section{实验过程中遇到的问题、对问题的思考过程及解决方法（比如RTL代码中出现的逻辑bug，逻辑仿真和FPGA调试过程中的难点等）}
 
 \noindent
 $\bullet$
-\textbf{寄存器堆设计问题}。
-请输入你的实验报告内容。
-
-如果一段话写不下，可以再这里继续新的段落。
+\textbf{调试}：
+当代码逻辑复杂时，调试困难。需要对着代码、波形图信号时序与反汇编结果逐一排查，定位问题。
 
 \vspace{1ex}
 
 \noindent
 $\bullet$
-\textbf{ALU设计问题}。
-请输入你的实验报告内容。
+\textbf{符号扩展}：
+设计CPU的数据通路时，出现的很多Bug都与符号扩展有关，RISC-V的所有立即数均为有符号数。设计采取了将立即数标记为signed wire以便令verilog自动进行符号扩展，但也必须注意扩展的规则。
 
-如果一段话写不下，可以再这里继续新的段落。
-
-插入图片，可以参考如下方法：
-\begin{figure}[ht]
-	\centering
-	\includegraphics[width=10cm]{fig/Gaussian.pdf}
-	\caption{这是第一张图}
-\end{figure}
+\lstset{language=verilog}
+\begin{lstlisting}
+	wire[7:0] byte_unsigned =
+		alu_out[1:0] == 2'b00 ? Read_data[7:0] :
+		alu_out[1:0] == 2'b01 ? Read_data[15:8] :
+		alu_out[1:0] == 2'b10 ? Read_data[23:16] : Read_data[31:24];
+	wire[15:0] half_unsigned = alu_out[1] ? Read_data[31:16] : Read_data[15:0];
+	wire[31:0] shifter_out;
+	wire signed[7:0] byte_signed = byte_unsigned;
+	wire signed[15:0] half_signed = half_unsigned;
+\end{lstlisting}
 
 \vspace{1ex}
 
 \noindent
 $\bullet$
-\textbf{其他关键模块设计问题}。
-请输入你的实验报告内容。
+\textbf{SLTU}：
+SLTU指令比较两个无符号数的大小，起初设计时的逻辑非常复杂，后来发现实际上就是CarryOut信号。当且仅当$B>A\geqslant0$时，$A-B=A+\overline{B}+1$会产生进/借位。
 
-如果一段话写不下，可以再这里继续新的段落。
+\vspace{1ex}
 
-插入第二张图片：
-\begin{figure}[ht]
-	\centering
-	\includegraphics[width=10cm]{fig/Maxwell.pdf}
-	\caption{这是第二张图}
-\end{figure}
+\noindent
+$\bullet$
+\textbf{printf驱动}：
+C语言的指针是对齐的，对于32位整数的指针，每次加1实际上是加4字节。这里必须注意。
+
+\vspace{1ex}
+
+\noindent
+$\bullet$
+\textbf{printf调用}：
+C语言标准printf应该使用\%ul输出无符号整数，但在本实验的模拟环境下使用\%u即可。
+
+\vspace{1ex}
+
+\noindent
+$\bullet$
+\textbf{失败的D-Cache}：
+D-Cache不知何故无法通过CI/CD的测试用例，怀疑是时序问题，但本地测试均通过。使用加速仿真框架进行调试，但是仍然正常Hit good trap。经测试是矩阵乘法这一样例无法通过，且矩阵乘法其后的所有样例会连带失败（将矩阵乘法的顺序放到第一个，所有样例都会失败；将矩阵乘法放到最后一个，则除了矩阵乘法都成功）。暂时未能排查出错误原因。
 
 \section{对讲义中思考题（如有）的理解和回答}
 
 \noindent
 $\bullet$
-\textbf{思考题1：请输入思考题内容}。
+\textbf{思考题1：ALUop的编码有什么规律？表格中的ALUop编码是否还有优化空间？}
 
-在这里写下你的回答。
+实践题目PPT中给出的ALUop适用于MIPS，对于RISC-V毫无规律可言，且冗余较多。可以将ALUop重新编码为：
 
-如果一段写不下，在这里开始新的段落。
-
-插入并排图片，可以参考如下方法：
-\begin{figure}[H]
+\begin{table}[H]
 	\centering
-	\subfigure[并排图片示例1]{
-		\includegraphics[width=7.5cm]{fig/Gaussian.pdf}}
-	\hspace{0.5in}
-	\subfigure[并排图片示例2]{
-		\includegraphics[width=7.5cm]{fig/Maxwell.pdf}}
-	\hspace{0.5in}
-	\caption{并排图片}
-\end{figure}
+	\begin{tabular}{|c|c|}
+		\hline
+		操作 & ALUop \\
+		\hline
+		ADD & 000 \\
+		SUB & 001 \\
+		SLT & 010 \\
+		SLTU & 011 \\
+		XOR & 100 \\
+		OR & 110 \\
+		AND & 111 \\
+		\hline
+	\end{tabular}
+	\caption{优化后的ALUop编码}
+\end{table}
 
+除SUB需要做额外调整外，其他ALUop一一对应RISC-V的funct3字段，简化了控制逻辑。
 
 \vspace{1ex}
 
 \noindent
 $\bullet$
-\textbf{思考题2：请输入思考题内容}。
+\textbf{思考题2：volatile关键字的作用}
 
-在这里写下你的回答。
+C语言中，volatile关键字用于修饰“易变”变量，告诉编译器该变量可能会在程序的其他部分被意外修改（例如硬件寄存器、并发线程等），因此编译器在优化代码时不能假设该变量的值是固定的，必须每次都从内存中读取该变量的值，而不是使用寄存器中的缓存值。
 
-如果一段写不下，在这里开始新的段落。
+如果删掉volatile关键字，STAT_REG的值就不会每次都从内存中读取，导致程序认为STAT_REG的值没有变化，从而进入死循环，无法正确响应外部中断信号。
 
 \section{实验所耗时间}
 
-\newcommand{\labTime}{123} % 请在这里填写实验所耗时间（单位：小时）
+\newcommand{\labTime}{100} % 请在这里填写实验所耗时间（单位：小时）
 
 在课后，你花费了大约\underline{\makebox[5em][c]{\labTime}}小时完成此次实验。
 

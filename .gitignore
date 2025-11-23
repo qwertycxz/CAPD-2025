@@ -10,3 +10,9 @@
 *~
 ready_for_download/
 hw_plat/
+reports/*
+!reports/*.pdf
+!reports/*.tex
+!reports/fig
+!reports/font
+!reports/tex_file
