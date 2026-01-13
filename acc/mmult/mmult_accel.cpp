@@ -4,7 +4,7 @@
 
 /**
  * @brief Matrix multiplication accelerator parameters
- * 
+ *
  * These parameters define the maximum dimensions supported by the accelerator
  * and are constrained by available FPGA resources (particularly BRAM).
  */
@@ -12,9 +12,9 @@
 #define MAX_K 768   // Maximum shared dimension between matrices A and B
 #define MAX_M 768   // Maximum number of columns in matrix B and output C
 
-/** 
+/**
  * @brief Memory blocking parameter for column-wise processing
- * 
+ *
  * For efficient memory usage, matrix B is processed in blocks of BLOCK_M columns.
  * This reduces on-chip memory requirements while maintaining high throughput.
  */
@@ -22,7 +22,7 @@
 
 /**
  * @brief Computation tile size for enhanced parallelism
- * 
+ *
  * The tile size determines the dimensions of local buffers used during computation.
  * Larger values increase parallelism but require more FPGA resources.
  */
@@ -30,7 +30,7 @@ const int TILE_SIZE = 32;
 
 /**
  * @brief Data type definitions for input and output matrices
- * 
+ *
  * Using int8_t for inputs enables efficient storage and computation.
  * int32_t for outputs provides sufficient dynamic range for accumulated results.
  */
@@ -41,12 +41,12 @@ extern "C"
 {
     /**
      * @brief Matrix multiplication accelerator with persistent on-chip storage
-     * 
+     *
      * This function implements an optimized matrix multiplication (C = A×B) where:
      * - Matrix A can be persistent in on-chip memory between calls
      * - Processing is tiled and blocked for optimal FPGA resource utilization
      * - Computation is highly parallelized within each tile
-     * 
+     *
      * @param A Input matrix A [N×K] (row-major)
      * @param B Input matrix B [K×M] (row-major)
      * @param C Output matrix C [N×M] (row-major)
@@ -107,7 +107,39 @@ extern "C"
         // Each block is loaded into on-chip BRAM for efficient access
         //********************************************************************
 
-	/*TODO: Please add your logic design here*/
-	
+        static DTYPE_IN B_bram[MAX_K][BLOCK_M];
+        #pragma HLS BIND_STORAGE variable=B_bram type=ram_2p impl=bram
+
+        static DTYPE_OUT C_bram[MAX_N][BLOCK_M];
+        #pragma HLS BIND_STORAGE variable=C_bram type=ram_2p impl=bram
+
+        for (int m_offset = 0; m_offset < M; m_offset += BLOCK_M) {
+            int current_block_M = BLOCK_M;
+            if (m_offset + BLOCK_M > M) {
+                current_block_M = M - m_offset;
+            }
+            for (int k = 0; k < K; k++) {
+                for (int j = 0; j < current_block_M; j++) {
+                    #pragma HLS PIPELINE II=1
+                    B_bram[k][j] = B[k * M + (m_offset + j)];
+                }
+            }
+            for (int i = 0; i < N; i++) {
+                for (int j = 0; j < current_block_M; j++) {
+                    DTYPE_OUT sum = 0;
+                    for (int k = 0; k < K; k++) {
+                        #pragma HLS PIPELINE II=1
+                        sum += A_bram[i][k] * B_bram[k][j];
+                    }
+                    C_bram[i][j] = sum;
+                }
+            }
+            for (int i = 0; i < N; i++) {
+                for (int j = 0; j < current_block_M; j++) {
+                    #pragma HLS PIPELINE II=1
+                    C[i * M + (m_offset + j)] = C_bram[i][j];
+                }
+            }
+        }
     }
 }
